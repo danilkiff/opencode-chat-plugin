@@ -1,0 +1,20 @@
+{
+  "name": "opencode-chat-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "description": "Auditable agent-to-agent messaging for OpenCode",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "bun test test/*.test.ts",
+    "test:integration": "bun test integration/real-sessions.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@opencode/cli": "2.4.5",
+    "@types/bun": "1.4.5",
+    "typescript": "5.9.3"
+  },
+  "license": "MIT"
+}
