@@ -8,13 +8,18 @@
   "exports": "./src/index.ts",
   "scripts": {
     "test": "bun test test/*.test.ts",
-    "test:integration": "bun test integration/real-sessions.test.ts",
+    "test:integration": "bun test integration/transport.test.ts",
+    "coverage": "bun test test/*.test.ts --coverage",
+    "lint": "eslint .",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@opencode/cli": "2.4.5",
     "@types/bun": "1.4.5",
-    "typescript": "5.9.3"
+    "eslint": "10.17.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.76.0"
   },
   "license": "MIT"
 }

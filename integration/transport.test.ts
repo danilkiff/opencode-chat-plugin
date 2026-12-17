@@ -8,7 +8,7 @@ import { join, resolve } from "node:path"
 import { afterEach, test } from "bun:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
-import type { SessionApi, SessionInfo } from "../src/api.ts"
+import type { ExistingMessage, SessionApi, SessionInfo } from "../src/api.ts"
 import { JournalStore, messageIDFor } from "../src/journal.ts"
 import { Messenger } from "../src/messenger.ts"
 
@@ -65,14 +65,7 @@ async function waitFor<T>(operation: () => Promise<T | undefined>, child: { exit
   throw new Error(`Timed out waiting for OpenCode:\n${logs()}`)
 }
 
-interface StoredMessage {
-  id: string
-  type: string
-  text?: string
-  payload?: { text?: string }
-}
-
-test("delivery, retry and replay between two real OpenCode sessions", { timeout: 90_000 }, async () => {
+test("transport integration: delivery, retry and replay between two real OpenCode sessions", { timeout: 90_000 }, async () => {
   const temporary = await realpath(await mkdtemp(join(tmpdir(), "opencode-chat-integration-")))
   const project = join(temporary, "project")
   const data = join(temporary, "xdg-data")
@@ -93,8 +86,8 @@ test("delivery, retry and replay between two real OpenCode sessions", { timeout:
     stdio: ["ignore", "pipe", "pipe"],
   })
   let output = ""
-  child.stdout.on("data", (chunk) => { output += chunk.toString() })
-  child.stderr.on("data", (chunk) => { output += chunk.toString() })
+  child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString() })
+  child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString() })
   cleanups.push(async () => {
     if (child.exitCode === null) {
       child.kill("SIGTERM")
@@ -103,7 +96,10 @@ test("delivery, retry and replay between two real OpenCode sessions", { timeout:
     await rm(temporary, { recursive: true, force: true })
   })
 
-  await waitFor(async () => (await request<unknown[]>(base, "GET", "/api/session")) ? true : undefined, child, () => output)
+  await waitFor(async () => {
+    await request<unknown[]>(base, "GET", "/api/session")
+    return true
+  }, child, () => output)
   await waitFor(async () => {
     const plugins = await request<Array<{ id: string; state?: { status?: string } }>>(base, "GET", "/api/plugin")
     return plugins.some((plugin) => plugin.id === "agent.chat" && plugin.state?.status !== "failed") ? true : undefined
@@ -113,18 +109,23 @@ test("delivery, retry and replay between two real OpenCode sessions", { timeout:
   const target = await request<SessionInfo>(base, "POST", "/api/session", { title: "integration target" })
   assert.equal(sender.projectID, target.projectID)
 
+  const sessionMessages = async (sessionID: string): Promise<ExistingMessage[]> => {
+    const path = `/api/session/${encodeURIComponent(sessionID)}`
+    const [visible, pending] = await Promise.all([
+      request<ExistingMessage[]>(base, "GET", `${path}/message?limit=100`),
+      request<ExistingMessage[]>(base, "GET", `${path}/inbox`),
+    ])
+    return [...visible, ...pending]
+  }
   const transport: SessionApi = {
     get: ({ sessionID }) => request<SessionInfo>(base, "GET", `/api/session/${encodeURIComponent(sessionID)}`),
-    synthetic: (input) => request(base, "POST", `/api/session/${encodeURIComponent(input.sessionID)}/synthetic`, input),
+    context: ({ sessionID }) => sessionMessages(sessionID),
+    synthetic: (input) => request<ExistingMessage>(base, "POST", `/api/session/${encodeURIComponent(input.sessionID)}/synthetic`, input),
   }
-  const messages = async (eventID: string): Promise<StoredMessage[]> => {
+  const messages = async (eventID: string): Promise<ExistingMessage[]> => {
     const id = messageIDFor(eventID)
-    const path = `/api/session/${encodeURIComponent(target.id)}`
-    const [visible, pending] = await Promise.all([
-      request<StoredMessage[]>(base, "GET", `${path}/message?limit=100`),
-      request<StoredMessage[]>(base, "GET", `${path}/inbox`),
-    ])
-    return [...new Map([...visible, ...pending].filter((message) => message.id === id).map((message) => [message.id, message])).values()]
+    const found = (await sessionMessages(target.id)).filter((message) => message.id === id)
+    return [...new Map(found.map((message) => [message.id, message])).values()]
   }
 
   const store = new JournalStore(join(data, "opencode-chat-plugin"))
@@ -136,7 +137,7 @@ test("delivery, retry and replay between two real OpenCode sessions", { timeout:
   assert.equal(admitted[0].type, "synthetic")
   assert.equal(admitted[0].text ?? admitted[0].payload?.text, `[agent-message from ${sender.id} event evt-real-1]\nhello from a real sender`)
 
-  assert.equal((await messenger.send(sender.id, event)).status, "already_delivered")
+  assert.equal((await messenger.send(sender.id, event)).status, "already_admitted")
   assert.equal((await messages(event.event_id)).length, 1)
 
   const lostReceiptStore = new JournalStore(join(temporary, "lost-receipt"))
@@ -160,7 +161,7 @@ test("delivery, retry and replay between two real OpenCode sessions", { timeout:
     body: "replayed after restart",
     reply_to: null,
   })
-  assert.deepEqual(await new Messenger(replayStore, transport).recover(sender.projectID), { delivered: ["evt-real-replay"], failed: [] })
+  assert.deepEqual(await new Messenger(replayStore, transport).recover(sender.projectID), { admitted: ["evt-real-replay"], failed: [] })
   await waitFor(async () => (await messages("evt-real-replay")).length === 1 ? true : undefined, child, () => output)
   assert.equal((await messages("evt-real-replay")).length, 1)
 })

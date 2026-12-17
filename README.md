@@ -1,29 +1,44 @@
 # OpenCode Chat Plugin
 
-A small OpenCode plugin for messages between agent sessions in the same project.
+Messaging between agent sessions in one OpenCode project.
 
-## Purpose
+## Tools
 
-The plugin gives agents two tools:
+- `agent_send` — send an event to another session in the same project.
+- `agent_read` — read the current session inbox.
 
-- `agent_send` sends an event to another session.
-- `agent_read` reads the current session inbox.
+The append-only JSONL journal is authoritative. Events have stable IDs, so retries are
+idempotent. Pending events replay at startup without polling. Cross-project sends are
+rejected. No runtime dependencies.
 
-An append-only JSONL journal is the authoritative record. OpenCode supplies the runtime and delivers events as synthetic messages.
+`admitted` (and `already_admitted`, `admitted: true` in `agent_read`) means OpenCode
+accepted the synthetic message into the target inbox, not that the model processed it.
 
-Each event has a stable ID. A retry with the same ID does not create a second message. The plugin replays pending events at startup. It does not use a polling loop.
+On HTTP 409 the plugin verifies the existing message (ID, text, sender, recipient and
+event metadata) before recording a receipt; otherwise the event stays pending and the
+call fails.
 
-Cross-project access is disabled. The plugin has no runtime dependencies.
+Journal records are newline-terminated. A torn trailing record is ignored and truncated
+on the next append; corruption in a completed record fails loudly.
+
+## Limits
+
+- One OpenCode process per `dataRoot`: no cross-process locking.
+- Each append and read parses the full journal; intended for small journals.
+- No agent-to-agent E2E test: `test:integration` checks the transport against a real
+  OpenCode server, not a model turn.
 
 ## Checks
 
-The project is tested with Bun 1.4.5 and OpenCode 2.4.5.
+Tested with Bun 1.4.5 and OpenCode 2.4.5.
 
 ```sh
 bun install --frozen-lockfile
+bun run lint
 bun run typecheck
-bun run test
+bun run coverage
 bun run test:integration
 ```
 
-The integration test uses two real OpenCode sessions.
+`bun run coverage` runs unit tests, prints a text report, writes lcov to `.coverage/`
+and enforces the thresholds in `bunfig.toml`.

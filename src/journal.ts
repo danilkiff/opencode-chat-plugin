@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { mkdir, open, readFile } from "node:fs/promises"
+import { mkdir, open, readFile, truncate } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 export interface EventInput {
@@ -45,6 +45,8 @@ function validID(value: unknown): value is string {
 }
 
 function validSessionID(value: unknown): value is string {
+  // Session IDs are embedded in message text; reject control characters.
+  // eslint-disable-next-line no-control-regex
   return typeof value === "string" && value.length > 0 && value.length <= 256 && !/[\u0000-\u001f]/.test(value)
 }
 
@@ -105,19 +107,31 @@ function parseRecord(value: unknown, path: string, line: number): MessageEvent |
   throw error(`${path}:${line} has an unknown record type`)
 }
 
-async function readSnapshot(path: string): Promise<JournalSnapshot> {
+interface LoadedSnapshot {
+  snapshot: JournalSnapshot
+  incompleteTail: boolean
+  completeBytes: number
+}
+
+async function loadSnapshot(path: string): Promise<LoadedSnapshot> {
   let source: string
   try {
     source = await readFile(path, "utf8")
   } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return { events: [], receipts: new Map() }
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") {
+      return { snapshot: { events: [], receipts: new Map() }, incompleteTail: false, completeBytes: 0 }
+    }
     throw cause
   }
+
+  // A trailing fragment without a newline is a torn append; ignore it.
+  const terminated = source.length === 0 || source.endsWith("\n")
+  const completeSource = terminated ? source : source.slice(0, source.lastIndexOf("\n") + 1)
 
   const events: MessageEvent[] = []
   const byID = new Map<string, MessageEvent>()
   const receipts = new Map<string, DeliveryReceipt>()
-  const lines = source.split("\n")
+  const lines = completeSource.split("\n")
   for (let index = 0; index < lines.length; index++) {
     if (lines[index].length === 0) continue
     let value: unknown
@@ -139,7 +153,17 @@ async function readSnapshot(path: string): Promise<JournalSnapshot> {
       receipts.set(record.event_id, record)
     }
   }
-  return { events, receipts }
+  return {
+    snapshot: { events, receipts },
+    incompleteTail: !terminated,
+    completeBytes: Buffer.byteLength(completeSource, "utf8"),
+  }
+}
+
+async function snapshotForAppend(path: string): Promise<JournalSnapshot> {
+  const loaded = await loadSnapshot(path)
+  if (loaded.incompleteTail) await truncate(path, loaded.completeBytes)
+  return loaded.snapshot
 }
 
 async function appendRecord(path: string, record: MessageEvent | DeliveryReceipt): Promise<void> {
@@ -176,13 +200,13 @@ export class Journal {
   }
 
   read(): Promise<JournalSnapshot> {
-    return readSnapshot(this.path)
+    return serialize(this.path, async () => (await loadSnapshot(this.path)).snapshot)
   }
 
   async appendEvent(input: EventInput): Promise<{ event: MessageEvent; created: boolean }> {
     validateEventInput(input)
     return serialize(this.path, async () => {
-      const snapshot = await readSnapshot(this.path)
+      const snapshot = await snapshotForAppend(this.path)
       const existing = snapshot.events.find((event) => event.id === input.id)
       if (existing) {
         if (!sameEvent(existing, input)) throw error(`event ${input.id} already exists with different content`)
@@ -196,7 +220,7 @@ export class Journal {
 
   async appendReceipt(eventID: string): Promise<DeliveryReceipt> {
     return serialize(this.path, async () => {
-      const snapshot = await readSnapshot(this.path)
+      const snapshot = await snapshotForAppend(this.path)
       const existing = snapshot.receipts.get(eventID)
       if (existing) return existing
       if (!snapshot.events.some((event) => event.id === eventID)) throw error(`unknown event ${eventID}`)

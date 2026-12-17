@@ -1,5 +1,5 @@
-import type { SessionApi, SessionInfo } from "./api.ts"
-import { Journal, JournalStore, messageIDFor, type MessageEvent } from "./journal.ts"
+import type { ExistingMessage, SessionApi, SessionInfo } from "./api.ts"
+import { JournalStore, messageIDFor, type MessageEvent } from "./journal.ts"
 
 export interface SendInput {
   event_id: string
@@ -17,12 +17,17 @@ export interface ReadInput {
 export interface DeliveryResult {
   event_id: string
   message_id: string
-  status: "delivered" | "already_delivered"
+  status: "admitted" | "already_admitted"
 }
 
 export interface ReadResult {
-  events: Array<MessageEvent & { delivered: boolean; message_id: string | null }>
+  events: Array<MessageEvent & { admitted: boolean; message_id: string | null }>
   next: string | null
+}
+
+export interface RecoverResult {
+  admitted: string[]
+  failed: Array<{ event_id: string; error: string }>
 }
 
 function assertSameProject(sender: SessionInfo, target: SessionInfo): void {
@@ -39,6 +44,30 @@ function isConflict(cause: unknown): boolean {
 
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
+}
+
+function messageText(event: MessageEvent): string {
+  return `[agent-message from ${event.from} event ${event.id}]\n${event.body}`
+}
+
+function metadataOf(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+function matchesExisting(message: ExistingMessage | undefined, event: MessageEvent): boolean {
+  if (message === undefined) return false
+  if (message.id !== messageIDFor(event.id) || message.type !== "synthetic") return false
+  if (message.sessionID !== undefined && message.sessionID !== event.to) return false
+  if ((message.text ?? message.payload?.text) !== messageText(event)) return false
+  const metadata = metadataOf(message.metadata) ?? metadataOf(message.payload?.metadata)
+  if (metadata === undefined) return false
+  return metadata.event_id === event.id &&
+    metadata.from === event.from &&
+    metadata.to === event.to &&
+    metadata.type === event.type &&
+    metadata.reply_to === event.reply_to
 }
 
 export class Messenger {
@@ -93,20 +122,20 @@ export class Messenger {
     return {
       events: page.map((event) => {
         const receipt = snapshot.receipts.get(event.id)
-        return { ...event, delivered: receipt !== undefined, message_id: receipt?.message_id ?? null }
+        return { ...event, admitted: receipt !== undefined, message_id: receipt?.message_id ?? null }
       }),
       next: start + limit < inbox.length && page.length > 0 ? page[page.length - 1].id : null,
     }
   }
 
-  async recover(projectID: string): Promise<{ delivered: string[]; failed: Array<{ event_id: string; error: string }> }> {
+  async recover(projectID: string): Promise<RecoverResult> {
     const snapshot = await this.store.forProject(projectID).read()
-    const result = { delivered: [] as string[], failed: [] as Array<{ event_id: string; error: string }> }
+    const result: RecoverResult = { admitted: [], failed: [] }
     for (const event of snapshot.events) {
       if (snapshot.receipts.has(event.id)) continue
       try {
         await this.deliver(projectID, event)
-        result.delivered.push(event.id)
+        result.admitted.push(event.id)
       } catch (cause) {
         result.failed.push({ event_id: event.id, error: errorMessage(cause) })
       }
@@ -115,7 +144,7 @@ export class Messenger {
   }
 
   private deliver(projectID: string, event: MessageEvent): Promise<DeliveryResult> {
-    const key = `${projectID}:${event.id}`
+    const key = JSON.stringify([projectID, event.id])
     const existing = this.deliveries.get(key)
     if (existing) return existing
 
@@ -136,18 +165,24 @@ export class Messenger {
     if (sender.id === target.id) throw new Error(`agent chat: event ${event.id} targets its sender`)
 
     const journal = this.store.forProject(projectID)
-    const existing = (await journal.read()).receipts.get(event.id)
-    if (existing) return { event_id: event.id, message_id: existing.message_id, status: "already_delivered" }
+    const existingReceipt = (await journal.read()).receipts.get(event.id)
+    if (existingReceipt) {
+      return { event_id: event.id, message_id: existingReceipt.message_id, status: "already_admitted" }
+    }
 
     const messageID = messageIDFor(event.id)
+    let existing: ExistingMessage | undefined
     try {
-      await this.sessions.synthetic({
+      existing = await this.sessions.synthetic({
         sessionID: event.to,
         id: messageID,
-        text: `[agent-message from ${event.from} event ${event.id}]\n${event.body}`,
+        text: messageText(event),
+        // Whitespace-only titles fall back to the session ID.
+        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
         description: `Message from ${sender.title?.trim() || sender.id}`,
         metadata: {
           from: event.from,
+          to: event.to,
           event_id: event.id,
           type: event.type,
           reply_to: event.reply_to,
@@ -156,8 +191,21 @@ export class Messenger {
       })
     } catch (cause) {
       if (!isConflict(cause)) throw cause
+      const messages = await this.sessions.context({ sessionID: event.to })
+      existing = messages.find((message) => message.id === messageID)
+      if (existing === undefined) {
+        throw new Error(
+          `agent chat: event ${event.id} conflicts in OpenCode and no message ${messageID} exists in the target session; the event remains pending`,
+          { cause },
+        )
+      }
+    }
+    if (!matchesExisting(existing, event)) {
+      throw new Error(
+        `agent chat: event ${event.id} conflicts with an existing OpenCode message that does not match; the event remains pending`,
+      )
     }
     const receipt = await journal.appendReceipt(event.id)
-    return { event_id: event.id, message_id: receipt.message_id, status: "delivered" }
+    return { event_id: event.id, message_id: receipt.message_id, status: "admitted" }
   }
 }

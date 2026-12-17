@@ -10,21 +10,34 @@ interface PluginOptions {
 }
 
 export function defaultDataRoot(): string {
-  return join(process.env.XDG_DATA_HOME ?? join(homedir(), ".local", "share"), "opencode-chat-plugin")
+  const configured = process.env.XDG_DATA_HOME
+  const base = configured !== undefined && configured.length > 0 ? configured : join(homedir(), ".local", "share")
+  return join(base, "opencode-chat-plugin")
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 function sendInput(value: unknown): SendInput {
-  if (typeof value !== "object" || value === null) throw new Error("agent_send: input must be an object")
-  return value as SendInput
+  if (!isRecord(value)) throw new Error("agent_send: input must be an object")
+  const { event_id, to, body, type, reply_to } = value
+  if (typeof event_id !== "string") throw new Error("agent_send: event_id must be a string")
+  if (typeof to !== "string") throw new Error("agent_send: to must be a string")
+  if (typeof body !== "string") throw new Error("agent_send: body must be a string")
+  if (type !== undefined && typeof type !== "string") throw new Error("agent_send: type must be a string")
+  if (reply_to !== undefined && typeof reply_to !== "string") throw new Error("agent_send: reply_to must be a string")
+  return { event_id, to, body, type, reply_to }
 }
 
 function readInput(value: unknown): ReadInput {
-  if (typeof value !== "object" || value === null) throw new Error("agent_read: input must be an object")
-  const input = value as ReadInput
-  if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 100)) {
+  if (!isRecord(value)) throw new Error("agent_read: input must be an object")
+  const { after, limit } = value
+  if (after !== undefined && typeof after !== "string") throw new Error("agent_read: after must be a string")
+  if (limit !== undefined && (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100)) {
     throw new Error("agent_read: limit must be an integer from 1 to 100")
   }
-  return input
+  return { after, limit }
 }
 
 function contextInstruction(event: ContextEvent): string {
@@ -86,7 +99,11 @@ export function createPlugin(options: PluginOptions = {}) {
       await ctx.session.hook("context", (event) => {
         event.system.push({ type: "text", text: contextInstruction(event) })
       })
-      await messenger.recover(ctx.location.project.id)
+      await messenger.recover(ctx.location.project.id).then((result) => {
+        if (result.failed.length > 0) {
+          console.error("agent.chat: failed to replay pending events", result.failed)
+        }
+      })
     },
   }
 }

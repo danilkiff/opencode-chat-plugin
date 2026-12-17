@@ -13,9 +13,23 @@ export interface SyntheticInput {
   delivery: "queue"
 }
 
+export interface ExistingMessage {
+  id: string
+  sessionID?: string
+  type?: string
+  text?: string
+  metadata?: Record<string, unknown>
+  payload?: {
+    text?: string
+    description?: string
+    metadata?: Record<string, unknown>
+  }
+}
+
 export interface SessionApi {
   get(input: { sessionID: string }): Promise<SessionInfo>
-  synthetic(input: SyntheticInput): Promise<unknown>
+  context(input: { sessionID: string }): Promise<ExistingMessage[]>
+  synthetic(input: SyntheticInput): Promise<ExistingMessage>
 }
 
 export interface ToolContext {

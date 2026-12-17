@@ -1,0 +1,5 @@
+[test]
+coverageReporter = ["text", "lcov"]
+coverageDir = ".coverage"
+coveragePathIgnorePatterns = ["test/**", "integration/**"]
+coverageThreshold = { lines = 0.95, functions = 0.9 }
