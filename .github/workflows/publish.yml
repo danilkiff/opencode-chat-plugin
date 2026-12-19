@@ -30,5 +30,6 @@ jobs:
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
+      # A maintainer approves staged versions with 2FA before they become public.
       - if: steps.published.outputs.skip != 'true'
-        run: npm publish
+        run: npm stage publish
