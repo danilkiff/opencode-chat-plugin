@@ -1,20 +1,40 @@
 # Conventions for agents
 
-## Implementation constraints
+## Product philosophy
 
-- `src/api.ts` is the contract with the OpenCode plugin host (`ctx.session`: `get`,
-  `context`, `synthetic`, `hook`). Do not assume other host methods.
-- Never touch journal files directly: use `Journal` / `JournalStore`. All reads and
-  appends go through `serialize` per path; completed records are validated strictly,
-  torn tails are handled in `journal.ts`.
-- Idempotency and conflict recovery are coupled: `messageIDFor(event_id)`, `metadata`
-  (`from`, `to`, `event_id`, `type`, `reply_to`), `matchesExisting` and the 409 flow in
-  `performDelivery` must change together. On mismatch the event stays pending without a
-  receipt.
-- Status vocabulary is `admitted` / `already_admitted` (`admitted` in `agent_read`).
-- OpenCode returns the existing item on a same-ID, same-session synthetic retry; 409
-  means a conflicting session, type or record. `test:integration` exercises these REST
-  endpoints (`/synthetic`, `/message`, `/inbox`); mocks belong in `test/`.
+This plugin provides minimal, reliable messaging between OpenCode sessions within the same project.
+
+## Design principles
+
+- Prefer native OpenCode capabilities.
+- Keep installation free of additional runtime prerequisites.
+- Minimize the number of model-facing tools.
+- Prefer deleting code over introducing abstractions.
+- Keep configuration optional.
+- Require a concrete use case for every new feature.
+- Preserve delivery guarantees explicitly promised by the plugin.
+- Avoid speculative optimizations.
+
+## Non-goals
+
+- Agent orchestration.
+- Task management.
+- Agent lifecycle management.
+- Role management.
+- Workflow engines.
+- Distributed messaging infrastructure.
+- File locking and resource coordination.
+- Custom user interfaces.
+
+## Before adding a feature
+
+1. Can OpenCode already do this?
+2. Can an existing tool solve this?
+3. Is there a demonstrated user need?
+4. Can we solve it with less code?
+5. What maintenance cost does it introduce?
+
+When in doubt, leave it out.
 
 ## Workflow
 
