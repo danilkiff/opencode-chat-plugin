@@ -1,11 +1,20 @@
 {
   "name": "opencode-chat-plugin",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.5",
   "description": "Messaging between OpenCode sessions in one project",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/danilkiff/opencode-chat-plugin.git"
+  },
+  "homepage": "https://github.com/danilkiff/opencode-chat-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/danilkiff/opencode-chat-plugin/issues"
+  },
+  "packageManager": "bun@1.4.5",
   "exports": "./src/index.ts",
+  "files": ["src"],
   "scripts": {
     "test": "bun test test/*.test.ts",
     "test:integration": "bun test integration/transport.test.ts",
@@ -20,6 +29,5 @@
     "eslint": "10.17.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.76.0"
-  },
-  "license": "MIT"
+  }
 }

@@ -4,19 +4,18 @@ Messaging between agent sessions in one OpenCode project.
 
 ## Install
 
-Clone the plugin outside your project.
+Install the plugin with OpenCode.
 
 ```sh
-git clone https://github.com/danilkiff/opencode-chat-plugin.git
-cd opencode-chat-plugin
-pwd
+opencode plugin add opencode-chat-plugin
 ```
 
-Add the path printed by `pwd` to `plugins` in your project's `opencode.json`.
+This adds the package to the global configuration. Alternatively, add it to
+`plugins` in your project's `opencode.json`.
 
 ```json
 {
-  "plugins": ["/absolute/path/to/opencode-chat-plugin"]
+  "plugins": ["opencode-chat-plugin"]
 }
 ```
 
