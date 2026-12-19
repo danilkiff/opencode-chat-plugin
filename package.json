@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "packageManager": "bun@1.4.5",
-  "description": "Auditable agent-to-agent messaging for OpenCode",
+  "description": "Messaging between OpenCode sessions in one project",
   "exports": "./src/index.ts",
   "scripts": {
     "test": "bun test test/*.test.ts",

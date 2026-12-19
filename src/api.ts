@@ -15,11 +15,17 @@ export interface SyntheticInput {
 
 export interface ExistingMessage {
   id: string
-  sessionID?: string
-  type?: string
+  time: { created: number }
+  type: string
   text?: string
   metadata?: Record<string, unknown>
-  payload?: {
+}
+
+export interface SyntheticMessage {
+  id: string
+  sessionID: string
+  type: string
+  payload: {
     text?: string
     description?: string
     metadata?: Record<string, unknown>
@@ -29,7 +35,7 @@ export interface ExistingMessage {
 export interface SessionApi {
   get(input: { sessionID: string }): Promise<SessionInfo>
   context(input: { sessionID: string }): Promise<ExistingMessage[]>
-  synthetic(input: SyntheticInput): Promise<ExistingMessage>
+  synthetic(input: SyntheticInput): Promise<SyntheticMessage>
 }
 
 export interface ToolContext {
@@ -60,6 +66,7 @@ export interface PluginContext {
     transform(register: (editor: ToolEditor) => void): Promise<void>
   }
   session: SessionApi & {
+    list(input: { project: string; archived: boolean }): Promise<{ data: SessionInfo[] }>
     hook(name: "context", callback: (event: ContextEvent) => void): Promise<void> | void
   }
 }

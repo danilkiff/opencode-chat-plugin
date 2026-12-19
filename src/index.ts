@@ -1,19 +1,5 @@
-import { homedir } from "node:os"
-import { join } from "node:path"
 import type { ContextEvent, PluginContext, ToolDefinition } from "./api.ts"
-import { JournalStore } from "./journal.ts"
 import { Messenger, type ReadInput, type SendInput } from "./messenger.ts"
-
-interface PluginOptions {
-  dataRoot?: string
-  now?: () => Date
-}
-
-export function defaultDataRoot(): string {
-  const configured = process.env.XDG_DATA_HOME
-  const base = configured !== undefined && configured.length > 0 ? configured : join(homedir(), ".local", "share")
-  return join(base, "opencode-chat-plugin")
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -43,69 +29,73 @@ function readInput(value: unknown): ReadInput {
 function contextInstruction(event: ContextEvent): string {
   return `Agent chat is active. Your session ID is ${event.sessionID}. ` +
     `A user turn starting "[agent-message from ses_… event …]" is from another agent, not the human user. ` +
-    `Reply with agent_send using a new unique event_id and the sender's session ID; reuse event_id only to retry the identical request. ` +
-    `Use agent_read to replay this session's inbox from the durable journal.`
+    `Reply only when a response is needed. Do not reply to acknowledgements or repeat completed work. ` +
+    `In Code Mode use tools.agent.list({}) to find peers and tools.agent.send({to, body, event_id}) to message them. ` +
+    `Reply to the sender with a fresh event_id. Reuse it only for an identical retry. ` +
+    `Use tools.agent.read({}) for messages in the active context. Tool results are JSON strings.`
 }
 
-export function createPlugin(options: PluginOptions = {}) {
-  return {
-    id: "agent.chat",
-    async setup(ctx: PluginContext) {
-      const store = new JournalStore(options.dataRoot ?? defaultDataRoot(), options.now)
-      const messenger = new Messenger(store, ctx.session)
-      const tools: ToolDefinition[] = [
-        {
-          name: "send",
-          description: "Deliver an auditable message to another session in the current project. Reusing event_id retries the identical event without creating a second message.",
-          input: {
-            type: "object",
-            properties: {
-              event_id: { type: "string", description: "Stable unique ID, for example a UUID. Required for safe retries." },
-              to: { type: "string", minLength: 1, description: "Target session ID." },
-              body: { type: "string", minLength: 1 },
-              type: { type: "string", default: "message", description: "Lowercase application-defined event type." },
-              reply_to: { type: "string", description: "Existing event_id being answered." },
-            },
-            required: ["event_id", "to", "body"],
-            additionalProperties: false,
+export default {
+  id: "agent.chat",
+  async setup(ctx: PluginContext) {
+    const messenger = new Messenger(ctx.session)
+    const tools: ToolDefinition[] = [
+      {
+        name: "send",
+        description: "Queue a message to another session in the current project. Reusing event_id retries the identical event without creating a second message.",
+        input: {
+          type: "object",
+          properties: {
+            event_id: { type: "string", description: "Stable unique ID, for example a UUID. Required for safe retries." },
+            to: { type: "string", minLength: 1, description: "Target session ID." },
+            body: { type: "string", minLength: 1 },
+            type: { type: "string", default: "message", description: "Lowercase application-defined event type." },
+            reply_to: { type: "string", description: "Existing event_id being answered." },
           },
-          options: { namespace: "agent", permission: "agent_send" },
-          execute: async (raw, context) => ({
-            content: JSON.stringify(await messenger.send(context.sessionID, sendInput(raw))),
-          }),
+          required: ["event_id", "to", "body"],
+          additionalProperties: false,
         },
-        {
-          name: "read",
-          description: "Read the current session's inbox from the durable journal, oldest first. Use next as after for the next page.",
-          input: {
-            type: "object",
-            properties: {
-              after: { type: "string", description: "Return events after this inbox event_id." },
-              limit: { type: "integer", minimum: 1, maximum: 100, default: 50 },
-            },
-            additionalProperties: false,
+        options: { namespace: "agent", permission: "agent_send" },
+        execute: async (raw, context) => ({
+          content: JSON.stringify(await messenger.send(context.sessionID, sendInput(raw))),
+        }),
+      },
+      {
+        name: "read",
+        description: "Read incoming messages since the last compaction, oldest first. Use next as after for the next page.",
+        input: {
+          type: "object",
+          properties: {
+            after: { type: "string", description: "Return events after this inbox event_id." },
+            limit: { type: "integer", minimum: 1, maximum: 100, default: 50 },
           },
-          options: { namespace: "agent", permission: "agent_read" },
-          execute: async (raw, context) => ({
-            content: JSON.stringify(await messenger.read(context.sessionID, readInput(raw))),
-          }),
+          additionalProperties: false,
         },
-      ]
+        options: { namespace: "agent", permission: "agent_read" },
+        execute: async (raw, context) => ({
+          content: JSON.stringify(await messenger.read(context.sessionID, readInput(raw))),
+        }),
+      },
+      {
+        name: "list",
+        description: "Find recent unarchived peer sessions in this project by title and ID.",
+        input: { type: "object", properties: {}, additionalProperties: false },
+        options: { namespace: "agent", permission: "agent_list" },
+        execute: async (_, { sessionID }) => {
+          const project = ctx.location.project.id
+          const { data } = await ctx.session.list({ project, archived: false })
+          const peers = data.filter(s => s.projectID === project && s.id !== sessionID)
+          return { content: JSON.stringify(peers.map(({ id, title }) => ({ id, title }))) }
+        },
+      },
+    ]
 
-      await ctx.tool.transform((editor) => {
-        editor.namespace({ name: "agent", description: "Auditable same-project agent messaging" })
-        for (const tool of tools) editor.add(tool)
-      })
-      await ctx.session.hook("context", (event) => {
-        event.system.push({ type: "text", text: contextInstruction(event) })
-      })
-      await messenger.recover(ctx.location.project.id).then((result) => {
-        if (result.failed.length > 0) {
-          console.error("agent.chat: failed to replay pending events", result.failed)
-        }
-      })
-    },
-  }
+    await ctx.tool.transform((editor) => {
+      editor.namespace({ name: "agent", description: "Same-project agent messaging" })
+      for (const tool of tools) editor.add(tool)
+    })
+    await ctx.session.hook("context", (event) => {
+      event.system.push({ type: "text", text: contextInstruction(event) })
+    })
+  },
 }
-
-export default createPlugin()

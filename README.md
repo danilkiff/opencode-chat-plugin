@@ -2,35 +2,59 @@
 
 Messaging between agent sessions in one OpenCode project.
 
+## Install
+
+Clone the plugin outside your working project and get its absolute path.
+
+```sh
+git clone https://github.com/danilkiff/opencode-chat-plugin.git
+cd opencode-chat-plugin
+pwd
+```
+
+Add that path to the `plugins` array in your working project's `opencode.json`.
+
+```json
+{
+  "plugins": ["/absolute/path/to/opencode-chat-plugin"]
+}
+```
+
+Restart OpenCode. The official OpenCode 2.4.5 CLI loads the TypeScript directly.
+No separate Bun installation or dependency install is needed to use the plugin.
+
+Open two sessions in the same project and name one `Reviewer`. In the other, ask
+“Find Reviewer, send it ping and ask it to reply pong once.” Approve tool calls
+if prompted. Use trusted sessions, since incoming messages can start model turns.
+
 ## Tools
 
-- `agent_send` — send an event to another session in the same project.
-- `agent_read` — read the current session inbox.
+- `agent_list` — list recent unarchived peers in this project by ID and title (first OpenCode page).
+- `agent_send` — send `body` to a session ID in `to`. Use a fresh `event_id` per project
+  and reuse it only for identical retries. Optional `reply_to` is a reference supplied
+  by the sender. The plugin checks its format only.
+- `agent_read` — read incoming chat messages in the active OpenCode context, oldest
+  first. Pass `next` as `after` for the next page. If compaction removes the cursor,
+  start again without `after`.
 
-The append-only JSONL journal is authoritative. Events have stable IDs, so retries are
-idempotent. Pending events replay at startup without polling. Cross-project sends are
-rejected. No runtime dependencies.
+## Delivery
 
-`admitted` (and `already_admitted`, `admitted: true` in `agent_read`) means OpenCode
-accepted the synthetic message into the target inbox, not that the model processed it.
+OpenCode owns the queue and history. `admitted` means OpenCode accepted the message.
+It can still be waiting for the recipient's current turn to finish. It appears in
+`agent_read` once it enters the context. After compaction, older messages remain
+in OpenCode's session history.
 
-On HTTP 409 the plugin verifies the existing message (ID, text, sender, recipient and
-event metadata) before recording a receipt; otherwise the event stays pending and the
-call fails.
+If sending fails, retry with the same arguments. OpenCode deduplicates by message
+ID. The plugin rejects a returned payload that differs from the original request.
+Successful retries also return `admitted`. Self and cross-project sends are rejected.
 
-Journal records are newline-terminated. A torn trailing record is ignored and truncated
-on the next append; corruption in a completed record fails loudly.
-
-## Limits
-
-- One OpenCode process per `dataRoot`: no cross-process locking.
-- Each append and read parses the full journal; intended for small journals.
-- No agent-to-agent E2E test: `test:integration` checks the transport against a real
-  OpenCode server, not a model turn.
+Upgrading from the JSONL version leaves old journals untouched. The plugin no
+longer reads them or replays unsent events. Check pending work before upgrading.
 
 ## Checks
 
-Tested with Bun 1.4.5 and OpenCode 2.4.5.
+Tested with Bun 1.4.5 and OpenCode 2.4.5. Integration tests use a local scripted
+model with real OpenCode sessions. No provider key is needed.
 
 ```sh
 bun install --frozen-lockfile

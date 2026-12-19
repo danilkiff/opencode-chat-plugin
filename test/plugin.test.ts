@@ -1,13 +1,9 @@
+import plugin from "../src/index.ts"
 import assert from "node:assert/strict"
-import { writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
-import { join } from "node:path"
 import { test } from "bun:test"
 import type { ContextEvent, PluginContext, SyntheticInput, ToolDefinition } from "../src/api.ts"
-import { createPlugin, defaultDataRoot } from "../src/index.ts"
-import { temporaryDirectory } from "./fixture.ts"
 
-test("plugin exposes exactly agent_send and agent_read plus the protocol context hook", async () => {
+test("plugin exposes messaging and discovery plus the protocol context hook", async () => {
   const tools: ToolDefinition[] = []
   const sent: SyntheticInput[] = []
   let contextHook: ((event: ContextEvent) => void) | undefined
@@ -19,10 +15,20 @@ test("plugin exposes exactly agent_send and agent_read plus the protocol context
       },
     },
     session: {
+      async list(input) {
+        assert.deepEqual(input, { project: "project-a", archived: false })
+        return { data: [
+          { id: "ses_sender", projectID: "project-a" },
+          { id: "ses_target", projectID: "project-a", title: "Reviewer" },
+          { id: "ses_other", projectID: "project-b" },
+        ] }
+      },
       async get({ sessionID }: { sessionID: string }) {
         return { id: sessionID, projectID: "project-a", title: sessionID }
       },
-      async context() { return [] },
+      async context() {
+        return sent.map(message => ({ ...message, type: "synthetic", time: { created: 123 } }))
+      },
       async synthetic(input: SyntheticInput) {
         sent.push(input)
         return {
@@ -35,10 +41,10 @@ test("plugin exposes exactly agent_send and agent_read plus the protocol context
       async hook(_name: "context", callback: (event: ContextEvent) => void) { contextHook = callback },
     },
   } satisfies PluginContext
-  await createPlugin({ dataRoot: await temporaryDirectory() }).setup(ctx)
+  await plugin.setup(ctx)
 
-  assert.deepEqual(tools.map((tool) => [tool.options.namespace, tool.name]), [["agent", "send"], ["agent", "read"]])
-  assert.deepEqual(tools.map((tool) => tool.options.permission), ["agent_send", "agent_read"])
+  assert.deepEqual(tools.map((tool) => [tool.options.namespace, tool.name]), [["agent", "send"], ["agent", "read"], ["agent", "list"]])
+  assert.deepEqual(tools.map((tool) => tool.options.permission), ["agent_send", "agent_read", "agent_list"])
   assert.deepEqual(tools[0].input.required, ["event_id", "to", "body"])
   assert.equal(tools[0].input.additionalProperties, false)
   assert.equal(tools[1].input.additionalProperties, false)
@@ -48,6 +54,8 @@ test("plugin exposes exactly agent_send and agent_read plus the protocol context
     assert.equal(properties.sessionID, undefined)
   }
 
+  const peers = await tools[2].execute({}, { sessionID: "ses_sender" })
+  assert.deepEqual(JSON.parse(peers.content), [{ id: "ses_target", title: "Reviewer" }])
   const send = await tools[0].execute({ event_id: "evt-plugin", to: "ses_target", body: "hello" }, { sessionID: "ses_sender" })
   assert.equal((JSON.parse(send.content) as { status: string }).status, "admitted")
   const read = await tools[1].execute({}, { sessionID: "ses_target" })
@@ -60,58 +68,9 @@ test("plugin exposes exactly agent_send and agent_read plus the protocol context
 
   const event: ContextEvent = { sessionID: "ses_target", system: [] }
   contextHook?.(event)
+  assert.match(event.system[0].text, /tools\.agent\.list/)
   assert.match(event.system[0].text, /Your session ID is ses_target/)
-  assert.match(event.system[0].text, /agent_send/)
-  assert.match(event.system[0].text, /agent_read/)
-})
-
-test("defaultDataRoot respects XDG_DATA_HOME and treats an empty value as unset", () => {
-  const original = process.env.XDG_DATA_HOME
-  try {
-    process.env.XDG_DATA_HOME = "/tmp/xdg-data"
-    assert.equal(defaultDataRoot(), join("/tmp/xdg-data", "opencode-chat-plugin"))
-    process.env.XDG_DATA_HOME = ""
-    assert.equal(defaultDataRoot(), join(homedir(), ".local", "share", "opencode-chat-plugin"))
-  } finally {
-    if (original === undefined) delete process.env.XDG_DATA_HOME
-    else process.env.XDG_DATA_HOME = original
-  }
-})
-
-test("setup reports pending events that fail to replay", async () => {
-  const root = await temporaryDirectory()
-  const pending = {
-    record: "event",
-    id: "evt-pending",
-    from: "ses_sender",
-    to: "ses_target",
-    type: "message",
-    body: "hello",
-    reply_to: null,
-    created_at: "2026-01-02T03:04:05.000Z",
-  }
-  await writeFile(join(root, "project-a.jsonl"), `${JSON.stringify(pending)}\n`)
-  const original = console.error
-  const errors: unknown[][] = []
-  console.error = (...args: unknown[]) => { errors.push(args) }
-  try {
-    const ctx: PluginContext = {
-      location: { project: { id: "project-a" } },
-      tool: {
-        async transform(register) {
-          register({ namespace() {}, add() {} })
-        },
-      },
-      session: {
-        get: ({ sessionID }) => Promise.resolve({ id: sessionID, projectID: "project-a" }),
-        context: () => Promise.resolve([]),
-        synthetic: () => Promise.reject(new Error("offline")),
-        hook: () => undefined,
-      },
-    }
-    await createPlugin({ dataRoot: root }).setup(ctx)
-  } finally {
-    console.error = original
-  }
-  assert.deepEqual(errors, [["agent.chat: failed to replay pending events", [{ event_id: "evt-pending", error: "offline" }]]])
+  assert.match(event.system[0].text, /tools\.agent\.send/)
+  assert.match(event.system[0].text, /tools\.agent\.read/)
+  assert.match(event.system[0].text, /Do not reply to acknowledgements/)
 })

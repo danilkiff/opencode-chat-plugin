@@ -8,10 +8,7 @@ import { join, resolve } from "node:path"
 import { afterEach, test } from "bun:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
-import type { ExistingMessage, SessionApi, SessionInfo } from "../src/api.ts"
-import { JournalStore, messageIDFor } from "../src/journal.ts"
-import { Messenger } from "../src/messenger.ts"
-
+import type { ExistingMessage, SessionInfo, SyntheticMessage } from "../src/api.ts"
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)))
 const password = "opencode-chat-integration"
 const cleanups: Array<() => Promise<void>> = []
@@ -65,18 +62,66 @@ async function waitFor<T>(operation: () => Promise<T | undefined>, child: { exit
   throw new Error(`Timed out waiting for OpenCode:\n${logs()}`)
 }
 
-test("transport integration: delivery, retry and replay between two real OpenCode sessions", { timeout: 90_000 }, async () => {
-  const temporary = await realpath(await mkdtemp(join(tmpdir(), "opencode-chat-integration-")))
+function modelStub() {
+  const received: string[] = []
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const { messages } = await req.json() as { messages: Array<{ role: string; content?: string }> }
+      const last = messages.at(-1)
+      const text = last?.content ?? ""
+      received.push(text)
+      const summary = messages.some(m => m.content?.includes("<template>")) ?
+        ["## Objective", "## Requirements", "## Decisions", "## Work State", "### Completed", "### Active", "### Blocked", "## Next Move", "## Relevant Files", "## Important Context"].join("\n- (none)\n") + "\n- (none)" : "done"
+      const sender = /\[agent-message from (ses_\w+) event ping\]/.exec(text)?.[1]
+      let code: string | undefined
+      if (text === "start chat") {
+        code = `const peers = JSON.parse(await tools.agent.list({}))
+          const peer = peers.find(p => p.title === "integration target")
+          return await tools.agent.send({to: peer.id, event_id: "ping", body: "hello"})`
+      } else if (sender && last?.role === "user") {
+        code = `return await tools.agent.send({to: "${sender}", event_id: "pong", reply_to: "ping", body: "hi"})`
+      } else if (last?.role === "user" && text.includes("event pong]")) {
+        code = "return await tools.agent.read({})"
+      }
+      const delta = code ? {
+        role: "assistant",
+        tool_calls: [{ index: 0, id: `call_${received.length}`, type: "function", function: { name: "execute", arguments: JSON.stringify({ code }) } }],
+      } : { role: "assistant", content: summary }
+      const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({
+        id: "chatcmpl-test", object: "chat.completion.chunk", created: 123, model: "chat",
+        choices: [{ index: 0, delta, finish_reason }],
+      })}\n\n`
+      return new Response(chunk(delta, null) + chunk({}, code ? "tool_calls" : "stop") + "data: [DONE]\n\n", {
+        headers: { "content-type": "text/event-stream" },
+      })
+    },
+  })
+  cleanups.push(async () => { await server.stop(true) })
+  return { received, url: server.url.origin + "/v1" }
+}
+
+async function startServer(modelURL: string, reuse?: string) {
+  const temporary = reuse ?? await realpath(await mkdtemp(join(tmpdir(), "opencode-chat-integration-")))
   const project = join(temporary, "project")
   const data = join(temporary, "xdg-data")
   await mkdir(project, { recursive: true })
-  await writeFile(join(project, "opencode.json"), JSON.stringify({ plugins: [root] }))
+  await writeFile(join(project, "opencode.json"), JSON.stringify({
+    plugins: [root],
+    model: "stub/chat",
+    permissions: [{ action: "agent_*", resource: "*", effect: "allow" }],
+    providers: { stub: {
+      name: "Stub", env: ["STUB_API_KEY"], package: "@opencode/ai/providers/openai-compatible",
+      settings: { baseURL: modelURL }, models: { chat: { name: "Chat" } },
+    } },
+  }))
   const port = await freePort()
   const base = `http://127.0.0.1:${port}`
   const child = spawn(binary(), ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: project,
     env: {
-      ...process.env,
+      PATH: process.env.PATH, HOME: temporary, STUB_API_KEY: "test",
       OPENCODE_PASSWORD: password,
       XDG_DATA_HOME: data,
       XDG_CONFIG_HOME: join(temporary, "xdg-config"),
@@ -89,7 +134,7 @@ test("transport integration: delivery, retry and replay between two real OpenCod
   child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString() })
   child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString() })
   cleanups.push(async () => {
-    if (child.exitCode === null) {
+    if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGTERM")
       await once(child, "exit")
     }
@@ -109,59 +154,49 @@ test("transport integration: delivery, retry and replay between two real OpenCod
   const target = await request<SessionInfo>(base, "POST", "/api/session", { title: "integration target" })
   assert.equal(sender.projectID, target.projectID)
 
-  const sessionMessages = async (sessionID: string): Promise<ExistingMessage[]> => {
-    const path = `/api/session/${encodeURIComponent(sessionID)}`
-    const [visible, pending] = await Promise.all([
-      request<ExistingMessage[]>(base, "GET", `${path}/message?limit=100`),
-      request<ExistingMessage[]>(base, "GET", `${path}/inbox`),
-    ])
-    return [...visible, ...pending]
+  return { base, sender, target, temporary, child, logs: () => output }
+}
+
+test("two agent turns discover a peer, exchange messages and read the reply", { timeout: 60_000 }, async () => {
+  const model = modelStub()
+  const { base, sender, target, child, logs } = await startServer(model.url)
+  await request(base, "POST", `/api/session/${sender.id}/prompt`, { text: "start chat" })
+  await waitFor(async () => model.received.find(text => text.includes('"reply_to":"ping"')),
+    child, () => logs() + JSON.stringify(model.received))
+  assert.ok(model.received.some(text => text.includes(`[agent-message from ${sender.id} event ping]\nhello`)))
+  assert.ok(model.received.some(text => text.includes(`[agent-message from ${target.id} event pong]\nhi`)))
+})
+
+test("OpenCode preserves synthetic IDs and metadata across restart and compaction", { timeout: 90_000 }, async () => {
+  const model = modelStub()
+  const first = await startServer(model.url)
+  const path = `/api/session/${first.target.id}`
+  const item = {
+    id: "msg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    text: "hello",
+    metadata: { event_id: "test", from: first.sender.id },
+    delivery: "queue",
   }
-  const transport: SessionApi = {
-    get: ({ sessionID }) => request<SessionInfo>(base, "GET", `/api/session/${encodeURIComponent(sessionID)}`),
-    context: ({ sessionID }) => sessionMessages(sessionID),
-    synthetic: (input) => request<ExistingMessage>(base, "POST", `/api/session/${encodeURIComponent(input.sessionID)}/synthetic`, input),
-  }
-  const messages = async (eventID: string): Promise<ExistingMessage[]> => {
-    const id = messageIDFor(eventID)
-    const found = (await sessionMessages(target.id)).filter((message) => message.id === id)
-    return [...new Map(found.map((message) => [message.id, message])).values()]
-  }
+  const queue = (base: string) => request<SyntheticMessage>(base, "POST", path + "/synthetic", item)
+  const context = (base: string) => request<ExistingMessage[]>(base, "GET", path + "/context")
+  const admitted = await queue(first.base)
+  assert.deepEqual(admitted.payload.metadata, item.metadata)
+  await waitFor(async () => (await context(first.base)).find(m => m.type === "idle"), first.child, first.logs)
+  first.child.kill("SIGTERM")
+  await once(first.child, "exit")
 
-  const store = new JournalStore(join(data, "opencode-chat-plugin"))
-  const messenger = new Messenger(store, transport)
-  const event = { event_id: "evt-real-1", to: target.id, body: "hello from a real sender" }
-  await messenger.send(sender.id, event)
-  await waitFor(async () => (await messages(event.event_id)).length === 1 ? true : undefined, child, () => output)
-  const admitted = await messages(event.event_id)
-  assert.equal(admitted[0].type, "synthetic")
-  assert.equal(admitted[0].text ?? admitted[0].payload?.text, `[agent-message from ${sender.id} event evt-real-1]\nhello from a real sender`)
+  const { base, child, logs } = await startServer(model.url, first.temporary)
+  assert.deepEqual((await context(base)).find(m => m.id === item.id)?.metadata, item.metadata)
+  await request(base, "POST", path + "/compact", {})
+  await waitFor(async () => (await context(base)).find(m =>
+    m.type === "compaction" && "status" in m && m.status === "completed"), child, logs)
+  assert.ok(!(await context(base)).some(m => m.id === item.id))
 
-  assert.equal((await messenger.send(sender.id, event)).status, "already_admitted")
-  assert.equal((await messages(event.event_id)).length, 1)
-
-  const lostReceiptStore = new JournalStore(join(temporary, "lost-receipt"))
-  await lostReceiptStore.forProject(sender.projectID).appendEvent({
-    id: event.event_id,
-    from: sender.id,
-    to: target.id,
-    type: "message",
-    body: event.body,
-    reply_to: null,
-  })
-  await new Messenger(lostReceiptStore, transport).send(sender.id, event)
-  assert.equal((await messages(event.event_id)).length, 1)
-
-  const replayStore = new JournalStore(join(temporary, "replay"))
-  await replayStore.forProject(sender.projectID).appendEvent({
-    id: "evt-real-replay",
-    from: sender.id,
-    to: target.id,
-    type: "message",
-    body: "replayed after restart",
-    reply_to: null,
-  })
-  assert.deepEqual(await new Messenger(replayStore, transport).recover(sender.projectID), { admitted: ["evt-real-replay"], failed: [] })
-  await waitFor(async () => (await messages("evt-real-replay")).length === 1 ? true : undefined, child, () => output)
-  assert.equal((await messages("evt-real-replay")).length, 1)
+  const retried = await queue(base)
+  assert.equal(retried.id, item.id)
+  assert.deepEqual(retried.payload, admitted.payload)
+  const conflict = await request<SyntheticMessage>(base, "POST", path + "/synthetic", { ...item, text: "changed" })
+  assert.equal(conflict.payload.text, item.text)
+  const history = await request<ExistingMessage[]>(base, "GET", path + "/message")
+  assert.deepEqual(history.filter(m => m.id === item.id).map(m => m.metadata), [item.metadata])
 })
