@@ -19,17 +19,5 @@ jobs:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
           package-manager-cache: false
-      # 0.1.0 is bootstrapped with a local publish, so its tag must not republish.
-      - name: Check whether the version is already published
-        id: published
-        run: |
-          name="$(node -p "require('./package.json').name")"
-          version="$(node -p "require('./package.json').version")"
-          if npm view "${name}@${version}" version >/dev/null 2>&1; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
       # A maintainer approves staged versions with 2FA before they become public.
-      - if: steps.published.outputs.skip != 'true'
-        run: npm stage publish
+      - run: npm stage publish
