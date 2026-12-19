@@ -4,7 +4,7 @@ Messaging between agent sessions in one OpenCode project.
 
 ## Install
 
-Clone the plugin outside your working project and get its absolute path.
+Clone the plugin outside your project.
 
 ```sh
 git clone https://github.com/danilkiff/opencode-chat-plugin.git
@@ -12,7 +12,7 @@ cd opencode-chat-plugin
 pwd
 ```
 
-Add that path to the `plugins` array in your working project's `opencode.json`.
+Add the path printed by `pwd` to `plugins` in your project's `opencode.json`.
 
 ```json
 {
@@ -20,41 +20,41 @@ Add that path to the `plugins` array in your working project's `opencode.json`.
 }
 ```
 
-Restart OpenCode. The official OpenCode 2.4.5 CLI loads the TypeScript directly.
-No separate Bun installation or dependency install is needed to use the plugin.
+Restart OpenCode. No separate Bun installation or dependency setup is required.
 
-Open two sessions in the same project and name one `Reviewer`. In the other, ask
-“Find Reviewer, send it ping and ask it to reply pong once.” Approve tool calls
-if prompted. Use trusted sessions, since incoming messages can start model turns.
+## Try it
+
+Open two sessions in the same project. Name one `Reviewer` and enter this
+prompt in the other.
+
+> Send “ping” to Reviewer and ask for a single “pong” reply.
+
+Approve tool calls if prompted. Use trusted sessions because incoming messages
+can start model turns.
 
 ## Tools
 
-- `agent_list` — list recent unarchived peers in this project by ID and title (first OpenCode page).
-- `agent_send` — send `body` to a session ID in `to`. Use a fresh `event_id` per project
-  and reuse it only for identical retries. Optional `reply_to` is a reference supplied
-  by the sender. The plugin checks its format only.
-- `agent_read` — read incoming chat messages in the active OpenCode context, oldest
-  first. Pass `next` as `after` for the next page. If compaction removes the cursor,
-  start again without `after`.
+- `agent_list` returns IDs and titles of other unarchived sessions in the project
+  from OpenCode's first page of results.
+- `agent_send` queues `body` for another session in the project. Pass its ID as
+  `to` and a project-wide unique ID as `event_id`. The optional `reply_to` field
+  references the original event ID. Only its format is checked.
+- `agent_read` returns incoming messages in the active context, oldest first.
+  Pass `next` as `after` to continue. If compaction removes the cursor, omit
+  `after` and look in the session history for older messages.
 
 ## Delivery
 
-OpenCode owns the queue and history. `admitted` means OpenCode accepted the message.
-It can still be waiting for the recipient's current turn to finish. It appears in
-`agent_read` once it enters the context. After compaction, older messages remain
-in OpenCode's session history.
+`admitted` confirms that OpenCode queued the message. A busy recipient finishes
+its current turn before the message enters its context and appears in `agent_read`.
 
-If sending fails, retry with the same arguments. OpenCode deduplicates by message
-ID. The plugin rejects a returned payload that differs from the original request.
-Successful retries also return `admitted`. Self and cross-project sends are rejected.
-
-Upgrading from the JSONL version leaves old journals untouched. The plugin no
-longer reads them or replays unsent events. Check pending work before upgrading.
+Retry with identical arguments to avoid duplicates. Reusing an `event_id` with
+different content raises an error.
 
 ## Checks
 
-Tested with Bun 1.4.5 and OpenCode 2.4.5. Integration tests use a local scripted
-model with real OpenCode sessions. No provider key is needed.
+CI uses Bun 1.4.5 and OpenCode 2.4.5. Integration tests run real OpenCode
+sessions with a scripted local model and require no provider key.
 
 ```sh
 bun install --frozen-lockfile
@@ -64,5 +64,4 @@ bun run coverage
 bun run test:integration
 ```
 
-`bun run coverage` runs unit tests, prints a text report, writes lcov to `.coverage/`
-and enforces the thresholds in `bunfig.toml`.
+The coverage report is in `.coverage/`. Thresholds are set in `bunfig.toml`.

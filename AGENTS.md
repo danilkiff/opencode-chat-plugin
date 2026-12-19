@@ -6,14 +6,15 @@ This plugin provides minimal, reliable messaging between OpenCode sessions withi
 
 ## Design principles
 
-- Prefer native OpenCode capabilities.
+- Use native OpenCode capabilities and existing tools whenever possible.
 - Keep installation free of additional runtime prerequisites.
 - Minimize the number of model-facing tools.
 - Prefer deleting code over introducing abstractions.
 - Keep configuration optional.
-- Require a concrete use case for every new feature.
+- Require a concrete user need that justifies the maintenance cost of each feature.
 - Preserve delivery guarantees explicitly promised by the plugin.
 - Avoid speculative optimizations.
+- When in doubt, leave it out.
 
 ## Non-goals
 
@@ -26,18 +27,8 @@ This plugin provides minimal, reliable messaging between OpenCode sessions withi
 - File locking and resource coordination.
 - Custom user interfaces.
 
-## Before adding a feature
-
-1. Can OpenCode already do this?
-2. Can an existing tool solve this?
-3. Is there a demonstrated user need?
-4. Can we solve it with less code?
-5. What maintenance cost does it introduce?
-
-When in doubt, leave it out.
-
 ## Workflow
 
 - Run the checks listed in README before finishing.
-- Commits: semantic, one line.
-- Comments and docs explain non-obvious intent only; do not restate code or README.
+- Use one-line semantic commit messages.
+- Explain non-obvious intent in comments and docs. Avoid repeating the code or README.
