@@ -7,6 +7,7 @@
       "devDependencies": {
         "@eslint/js": "10.0.1",
         "@opencode/cli": "2.6.5",
+        "@stylistic/eslint-plugin": "6.1.0",
         "@types/bun": "1.4.5",
         "eslint": "10.17.0",
         "typescript": "5.9.3",
@@ -76,6 +77,8 @@
     "@opencode/cli-windows-x64": ["@opencode/cli-windows-x64@2.6.5", "", { "os": "win32", "cpu": "x64" }, "sha512-l1riSG+Dy7ThYhIwYrfpdTbFgi2zfLZLOIHODHP4UrxtE4g2pzYQyhDgkFTW+5BKASUsJTvSV140VZMcy2yUGQ=="],
 
     "@opencode/cli-windows-x64-baseline": ["@opencode/cli-windows-x64-baseline@2.6.5", "", { "os": "win32", "cpu": "x64" }, "sha512-+A7VVhVm5/vscXUcWnsYUzK4TtkBaC7OcBCaZRYpkEFKsT9UuWUguj8uNfwAsRgsUM6O4cmuDyitNXGrBmfYYg=="],
+
+    "@stylistic/eslint-plugin": ["@stylistic/eslint-plugin@6.1.0", "", { "dependencies": { "@eslint-community/eslint-utils": "^4.10.1", "@typescript-eslint/types": "^8.74.0", "@typescript-eslint/visitor-keys": "^8.74.0", "espree": "^11.2.0", "picomatch": "^4.0.7" }, "peerDependencies": { "eslint": "^9.0.0 || ^10.0.0", "oxlint": "^1.55.0" }, "optionalPeers": ["eslint", "oxlint"] }, "sha512-U6X+5shXSFpniAR4Pi4O+ccDxscyky6obXKd+O5P8pGPkGwo4vTdsXynA0ldCi4lwpEPdDLtZbAsci+AnpMvXw=="],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 

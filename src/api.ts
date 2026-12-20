@@ -51,13 +51,13 @@ export interface ToolDefinition {
 }
 
 export interface ToolEditor {
-  namespace(input: { name: string; description: string }): void
+  namespace(input: { name: string, description: string }): void
   add(tool: ToolDefinition): void
 }
 
 export interface ContextEvent {
   sessionID: string
-  system: Array<{ type: "text"; text: string }>
+  system: Array<{ type: "text", text: string }>
 }
 
 export interface PluginContext {
@@ -66,7 +66,7 @@ export interface PluginContext {
     transform(register: (editor: ToolEditor) => void): Promise<void>
   }
   session: SessionApi & {
-    list(input: { project: string; archived: boolean }): Promise<{ data: SessionInfo[] }>
+    list(input: { project: string, archived: boolean }): Promise<{ data: SessionInfo[] }>
     hook(name: "context", callback: (event: ContextEvent) => void): Promise<void> | void
   }
 }

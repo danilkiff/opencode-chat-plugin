@@ -16,15 +16,16 @@
   "exports": "./src/index.ts",
   "files": ["src"],
   "scripts": {
-    "test": "bun test test/*.test.ts",
-    "test:integration": "bun test integration/transport.test.ts",
-    "coverage": "bun test test/*.test.ts --coverage",
-    "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "test": "bun test ./test",
+    "test:integration": "bun test ./integration",
+    "coverage": "bun run test --coverage",
+    "lint": "eslint",
+    "typecheck": "tsc"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@opencode/cli": "2.6.5",
+    "@stylistic/eslint-plugin": "6.1.0",
     "@types/bun": "1.4.5",
     "eslint": "10.17.0",
     "typescript": "5.9.3",

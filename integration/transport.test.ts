@@ -14,7 +14,9 @@ const password = "opencode-chat-integration"
 const cleanups: Array<() => Promise<void>> = []
 
 afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    await cleanup()
+  }
 })
 
 async function freePort(): Promise<number> {
@@ -32,7 +34,8 @@ async function freePort(): Promise<number> {
 function binary(): string {
   const platform = process.platform === "win32" ? "windows" : process.platform
   const executable = process.platform === "win32" ? "opencode.exe" : "opencode"
-  return process.env.OPENCODE_BIN ?? join(root, "node_modules", "@opencode", `cli-${platform}-${process.arch}`, "bin", executable)
+  return process.env.OPENCODE_BIN
+    ?? join(root, "node_modules", "@opencode", `cli-${platform}-${process.arch}`, "bin", executable)
 }
 
 async function request<T>(base: string, method: string, path: string, body?: unknown): Promise<T> {
@@ -45,18 +48,30 @@ async function request<T>(base: string, method: string, path: string, body?: unk
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()
-  if (!response.ok) throw Object.assign(new Error(`${method} ${path}: HTTP ${response.status}: ${text}`), { status: response.status })
-  if (!text) return undefined as T
+  if (!response.ok) {
+    throw Object.assign(new Error(`${method} ${path}: HTTP ${response.status}: ${text}`), { status: response.status })
+  }
+  if (!text) {
+    return undefined as T
+  }
   const envelope = JSON.parse(text) as { data: T }
   return envelope.data
 }
 
-async function waitFor<T>(operation: () => Promise<T | undefined>, child: { exitCode: number | null }, logs: () => string): Promise<T> {
+async function waitFor<T>(
+  operation: () => Promise<T | undefined>,
+  child: { exitCode: number | null },
+  logs: () => string,
+): Promise<T> {
   const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`OpenCode exited early:\n${logs()}`)
+    if (child.exitCode !== null) {
+      throw new Error(`OpenCode exited early:\n${logs()}`)
+    }
     const result = await operation().catch(() => undefined)
-    if (result !== undefined) return result
+    if (result !== undefined) {
+      return result
+    }
     await delay(100)
   }
   throw new Error(`Timed out waiting for OpenCode:\n${logs()}`)
@@ -68,12 +83,25 @@ function modelStub() {
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
-      const { messages } = await req.json() as { messages: Array<{ role: string; content?: string }> }
+      const { messages } = await req.json() as { messages: Array<{ role: string, content?: string }> }
       const last = messages.at(-1)
       const text = last?.content ?? ""
       received.push(text)
-      const summary = messages.some(m => m.content?.includes("<template>")) ?
-        ["## Objective", "## Requirements", "## Decisions", "## Work State", "### Completed", "### Active", "### Blocked", "## Next Move", "## Relevant Files", "## Important Context"].join("\n- (none)\n") + "\n- (none)" : "done"
+      const sections = [
+        "## Objective",
+        "## Requirements",
+        "## Decisions",
+        "## Work State",
+        "### Completed",
+        "### Active",
+        "### Blocked",
+        "## Next Move",
+        "## Relevant Files",
+        "## Important Context",
+      ]
+      const summary = messages.some(m => m.content?.includes("<template>"))
+        ? sections.join("\n- (none)\n") + "\n- (none)"
+        : "done"
       const sender = /\[agent-message from (ses_\w+) event ping\]/.exec(text)?.[1]
       let code: string | undefined
       if (text === "start chat") {
@@ -88,12 +116,25 @@ function modelStub() {
       } else if (last?.role === "user" && text.includes("event pong]")) {
         code = "return await tools.agent.read({})"
       }
-      const delta = code ? {
-        role: "assistant",
-        tool_calls: [{ index: 0, id: `call_${received.length}`, type: "function", function: { name: "execute", arguments: JSON.stringify({ code }) } }],
-      } : { role: "assistant", content: summary }
+      const delta = code
+        ? {
+            role: "assistant",
+            tool_calls: [{
+              index: 0,
+              id: `call_${received.length}`,
+              type: "function",
+              function: {
+                name: "execute",
+                arguments: JSON.stringify({ code }),
+              },
+            }],
+          }
+        : { role: "assistant", content: summary }
       const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({
-        id: "chatcmpl-test", object: "chat.completion.chunk", created: 123, model: "chat",
+        id: "chatcmpl-test",
+        object: "chat.completion.chunk",
+        created: 123,
+        model: "chat",
         choices: [{ index: 0, delta, finish_reason }],
       })}\n\n`
       return new Response(chunk(delta, null) + chunk({}, code ? "tool_calls" : "stop") + "data: [DONE]\n\n", {
@@ -101,7 +142,9 @@ function modelStub() {
       })
     },
   })
-  cleanups.push(async () => { await server.stop(true) })
+  cleanups.push(async () => {
+    await server.stop(true)
+  })
   return { received, url: server.url.origin + "/v1" }
 }
 
@@ -115,8 +158,11 @@ async function startServer(modelURL: string, reuse?: string) {
     model: "stub/chat",
     permissions: [{ action: "agent_*", resource: "*", effect: "allow" }],
     providers: { stub: {
-      name: "Stub", env: ["STUB_API_KEY"], package: "@opencode/ai/providers/openai-compatible",
-      settings: { baseURL: modelURL }, models: { chat: { name: "Chat" } },
+      name: "Stub",
+      env: ["STUB_API_KEY"],
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: { baseURL: modelURL },
+      models: { chat: { name: "Chat" } },
     } },
   }))
   const port = await freePort()
@@ -124,7 +170,9 @@ async function startServer(modelURL: string, reuse?: string) {
   const child = spawn(binary(), ["serve", "--hostname", "127.0.0.1", "--port", String(port)], {
     cwd: project,
     env: {
-      PATH: process.env.PATH, HOME: temporary, STUB_API_KEY: "test",
+      PATH: process.env.PATH,
+      HOME: temporary,
+      STUB_API_KEY: "test",
       OPENCODE_PASSWORD: password,
       XDG_DATA_HOME: data,
       XDG_CONFIG_HOME: join(temporary, "xdg-config"),
@@ -134,8 +182,12 @@ async function startServer(modelURL: string, reuse?: string) {
     stdio: ["ignore", "pipe", "pipe"],
   })
   let output = ""
-  child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString() })
-  child.stderr.on("data", (chunk: Buffer) => { output += chunk.toString() })
+  child.stdout.on("data", (chunk: Buffer) => {
+    output += chunk.toString()
+  })
+  child.stderr.on("data", (chunk: Buffer) => {
+    output += chunk.toString()
+  })
   cleanups.push(async () => {
     if (child.exitCode === null && child.signalCode === null) {
       child.kill("SIGTERM")
@@ -149,8 +201,8 @@ async function startServer(modelURL: string, reuse?: string) {
     return true
   }, child, () => output)
   await waitFor(async () => {
-    const plugins = await request<Array<{ id: string; state?: { status?: string } }>>(base, "GET", "/api/plugin")
-    return plugins.some((plugin) => plugin.id === "agent.chat" && plugin.state?.status !== "failed") ? true : undefined
+    const plugins = await request<Array<{ id: string, state?: { status?: string } }>>(base, "GET", "/api/plugin")
+    return plugins.some(plugin => plugin.id === "agent.chat" && plugin.state?.status !== "failed") ? true : undefined
   }, child, () => output)
 
   const sender = await request<SessionInfo>(base, "POST", "/api/session", { title: "integration sender" })
@@ -164,8 +216,11 @@ test("two agent turns discover a peer, exchange messages and read the reply", { 
   const model = modelStub()
   const { base, sender, target, child, logs } = await startServer(model.url)
   await request(base, "POST", `/api/session/${sender.id}/prompt`, { text: "start chat" })
-  await waitFor(async () => model.received.find(text => text.includes('"reply_to":"ping"')),
-    child, () => logs() + JSON.stringify(model.received))
+  await waitFor(
+    async () => model.received.find(text => text.includes("\"reply_to\":\"ping\"")),
+    child,
+    () => logs() + JSON.stringify(model.received),
+  )
   assert.ok(model.received.some(text => text.includes(`[agent-message from ${sender.id} event ping]\nhello`)))
   assert.ok(model.received.some(text => text.includes(`[agent-message from ${target.id} event pong]\nhi`)))
 })
@@ -174,8 +229,11 @@ test("an agent creates a peer session and exchanges messages", { timeout: 60_000
   const model = modelStub()
   const { base, sender, child, logs } = await startServer(model.url)
   await request(base, "POST", `/api/session/${sender.id}/prompt`, { text: "create chat" })
-  await waitFor(async () => model.received.find(text => text.includes("event pong]")),
-    child, () => logs() + JSON.stringify(model.received))
+  await waitFor(
+    async () => model.received.find(text => text.includes("event pong]")),
+    child,
+    () => logs() + JSON.stringify(model.received),
+  )
   const sessions = await request<Array<SessionInfo & { parentID?: string | null }>>(base, "GET", "/api/session")
   const created = sessions.find(session => session.title === "created peer")
   assert.ok(created)

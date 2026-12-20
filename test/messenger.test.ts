@@ -15,10 +15,14 @@ function harness() {
   const api: SessionApi = {
     async get({ sessionID }) {
       const session = sessions.get(sessionID)
-      if (!session) throw new Error(`unknown session ${sessionID}`)
+      if (!session) {
+        throw new Error(`unknown session ${sessionID}`)
+      }
       return session
     },
-    async context() { return messages },
+    async context() {
+      return messages
+    },
     async synthetic(input) {
       sent.push(input)
       messages.push({ ...input, type: "synthetic", time: { created: 123 } })
@@ -62,7 +66,7 @@ test("identical event IDs in distinct projects use different transport IDs", () 
 test("retries use a stable ID and reject conflicting payloads", async () => {
   const { api, messenger, sent } = harness()
   const first = await messenger.send("ses_sender", input)
-  api.synthetic = async retry => {
+  api.synthetic = async (retry) => {
     assert.equal(retry.id, first.message_id)
     return { id: retry.id, sessionID: retry.sessionID, type: "synthetic", payload: sent[0] }
   }
@@ -74,7 +78,9 @@ test("retries use a stable ID and reject conflicting payloads", async () => {
 
 test("transport errors propagate without local replay", async () => {
   const { messenger, api } = harness()
-  api.synthetic = async () => { throw new Error("offline") }
+  api.synthetic = async () => {
+    throw new Error("offline")
+  }
   await assert.rejects(messenger.send("ses_sender", input), /offline/)
   assert.deepEqual(await messenger.read(input.to), { events: [], next: null })
 })
@@ -101,12 +107,14 @@ test("read skips unrelated context and rejects cursors lost to compaction", asyn
 
 test("inbox pagination is stable and rejects another session's cursor", async () => {
   const { messenger } = harness()
-  for (const id of ["evt-1", "evt-2", "evt-3"]) await messenger.send("ses_sender", { ...input, event_id: id })
+  for (const id of ["evt-1", "evt-2", "evt-3"]) {
+    await messenger.send("ses_sender", { ...input, event_id: id })
+  }
   const first = await messenger.read("ses_target", { limit: 2 })
-  assert.deepEqual(first.events.map((event) => event.id), ["evt-1", "evt-2"])
+  assert.deepEqual(first.events.map(event => event.id), ["evt-1", "evt-2"])
   assert.equal(first.next, "evt-2")
   const second = await messenger.read("ses_target", { after: first.next, limit: 2 })
-  assert.deepEqual(second.events.map((event) => event.id), ["evt-3"])
+  assert.deepEqual(second.events.map(event => event.id), ["evt-3"])
   assert.equal(second.next, null)
   await assert.rejects(messenger.read("ses_sender", { after: "evt-1" }), /outside active context/)
 })
