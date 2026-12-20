@@ -23,8 +23,15 @@ Restart OpenCode. No separate Bun installation or dependency setup is required.
 
 ## Try it
 
-Open two sessions in the same project. Name one `Reviewer` and enter this
-prompt in the other.
+Open one session in a project and enter this prompt.
+
+> Create a session titled “Reviewer”, send “ping” to it, and ask for a single “pong” reply.
+
+OpenCode 2.6.0 added the native `tools.opencode.session.create` tool
+([PR #69582](https://github.com/anomalyco/opencode/pull/69582)) and enabled it
+by default ([PR #71503](https://github.com/anomalyco/opencode/pull/71503)), so
+the agent can create the second session. In earlier versions, open two
+sessions manually, name one `Reviewer`, and use this prompt in the other.
 
 > Send “ping” to Reviewer and ask for a single “pong” reply.
 
@@ -52,7 +59,7 @@ different content raises an error.
 
 ## Checks
 
-CI uses Bun 1.4.5 and OpenCode 2.4.5. Integration tests run real OpenCode
+CI uses Bun 1.4.5 and OpenCode 2.6.5. Integration tests run real OpenCode
 sessions with a scripted local model and require no provider key.
 
 ```sh

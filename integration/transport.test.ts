@@ -80,6 +80,9 @@ function modelStub() {
         code = `const peers = JSON.parse(await tools.agent.list({}))
           const peer = peers.find(p => p.title === "integration target")
           return await tools.agent.send({to: peer.id, event_id: "ping", body: "hello"})`
+      } else if (text === "create chat") {
+        code = `const peer = JSON.parse(await tools.opencode.session.create({ title: "created peer" }))
+          return await tools.agent.send({to: peer.sessionID, event_id: "ping", body: "hello"})`
       } else if (sender && last?.role === "user") {
         code = `return await tools.agent.send({to: "${sender}", event_id: "pong", reply_to: "ping", body: "hi"})`
       } else if (last?.role === "user" && text.includes("event pong]")) {
@@ -165,6 +168,20 @@ test("two agent turns discover a peer, exchange messages and read the reply", { 
     child, () => logs() + JSON.stringify(model.received))
   assert.ok(model.received.some(text => text.includes(`[agent-message from ${sender.id} event ping]\nhello`)))
   assert.ok(model.received.some(text => text.includes(`[agent-message from ${target.id} event pong]\nhi`)))
+})
+
+test("an agent creates a peer session and exchanges messages", { timeout: 60_000 }, async () => {
+  const model = modelStub()
+  const { base, sender, child, logs } = await startServer(model.url)
+  await request(base, "POST", `/api/session/${sender.id}/prompt`, { text: "create chat" })
+  await waitFor(async () => model.received.find(text => text.includes("event pong]")),
+    child, () => logs() + JSON.stringify(model.received))
+  const sessions = await request<Array<SessionInfo & { parentID?: string | null }>>(base, "GET", "/api/session")
+  const created = sessions.find(session => session.title === "created peer")
+  assert.ok(created)
+  assert.equal(created.parentID ?? null, null)
+  assert.ok(model.received.some(text => text.includes(`[agent-message from ${sender.id} event ping]\nhello`)))
+  assert.ok(model.received.some(text => text.includes(`[agent-message from ${created.id} event pong]\nhi`)))
 })
 
 test("OpenCode preserves synthetic IDs and metadata across restart and compaction", { timeout: 90_000 }, async () => {
